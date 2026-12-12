@@ -1390,6 +1390,12 @@ const storeLibraryScanReads: Migration = (db) =>
     );
   `);
 
+const indexActiveJobsByQueue: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS jobs_active_by_queue ON jobs (queue, id)
+      WHERE state IN ('pending', 'running');
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1449,6 +1455,7 @@ export const migrations: Migration[] = [
   addJobClaimGeneration,
   indexLibraryUpdatedAt,
   storeLibraryScanReads,
+  indexActiveJobsByQueue,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

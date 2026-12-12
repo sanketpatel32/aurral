@@ -5,9 +5,10 @@ import Database from "better-sqlite3";
 import { test, afterAll } from "vite-plus/test";
 import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
 
-const [state, { migrateToJobQueue }] = await setupIsolatedBackend(
+const [state, { migrateToJobQueue }, { migrate, migrations }] = await setupIsolatedBackend(
   "job-queue-migration",
   () => import("../../backend/config/job-queue-migration.ts"),
+  () => import("../../backend/config/migrations.ts"),
 );
 afterAll(() => cleanupIsolatedState(state));
 
@@ -230,4 +231,95 @@ test("a Honker database moves its tables, settings, jobs, and schedules over in 
   } finally {
     db.close();
   }
+});
+
+const LIST_ACTIVE_SQL =
+  "SELECT * FROM jobs WHERE queue = ? AND state IN ('pending', 'running') ORDER BY id";
+
+function seedJobs(db: Database.Database) {
+  const insert = db.prepare(`
+    INSERT INTO jobs (queue, kind, payload, state, run_at, max_attempts, created_at, started_at, finished_at)
+    VALUES (?, 'kind', '{}', ?, 1000, 3, 1000, ?, ?)
+  `);
+  const add = (queue: string, state: string) => {
+    const active = state === "pending" || state === "running";
+    insert.run(queue, state, active ? null : 1001, active ? null : 1001);
+  };
+  for (let index = 0; index < 3000; index++) {
+    add("download-pipeline", index % 3 === 0 ? "done" : index % 3 === 1 ? "failed" : "cancelled");
+  }
+  for (let index = 0; index < 13; index++) {
+    add("download-pipeline", index % 2 ? "running" : "pending");
+  }
+  for (let index = 0; index < 200; index++) {
+    add("other-queue", index % 2 ? "done" : "pending");
+  }
+}
+
+function listActiveRows(db: Database.Database) {
+  return db
+    .prepare<[string], { id: number; queue: string; state: string }>(
+      `SELECT id, queue, state FROM jobs WHERE queue = ? AND state IN ('pending', 'running') ORDER BY id`,
+    )
+    .all("download-pipeline");
+}
+
+function listActivePlan(db: Database.Database) {
+  return db
+    .prepare<[string], { detail: string }>(`EXPLAIN QUERY PLAN ${LIST_ACTIVE_SQL}`)
+    .all("download-pipeline")
+    .map((row) => row.detail);
+}
+
+function expectActiveRows(db: Database.Database) {
+  const rows = listActiveRows(db);
+  assert.equal(rows.length, 13);
+  assert.ok(rows.every((row) => row.queue === "download-pipeline"));
+  assert.ok(rows.every((row) => row.state === "pending" || row.state === "running"));
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    rows.map((row) => row.id).toSorted((a, b) => a - b),
+  );
+  return rows;
+}
+
+test("upgrading indexes active jobs by queue without changing what listActive returns", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 58));
+  seedJobs(db);
+
+  const beforeRows = expectActiveRows(db);
+  assert.ok(listActivePlan(db).includes("SCAN jobs"));
+
+  migrate(db);
+
+  assert.ok(
+    db
+      .prepare<[string], { name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
+      )
+      .get("jobs_active_by_queue"),
+  );
+  assert.deepEqual(listActiveRows(db), beforeRows);
+  assert.equal(listActivePlan(db).includes("SCAN jobs"), false);
+  db.close();
+});
+
+test("a fresh database indexes active jobs by queue", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db);
+  seedJobs(db);
+
+  expectActiveRows(db);
+  assert.ok(
+    db
+      .prepare<[string], { name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
+      )
+      .get("jobs_active_by_queue"),
+  );
+  assert.equal(listActivePlan(db).includes("SCAN jobs"), false);
+  db.close();
 });
