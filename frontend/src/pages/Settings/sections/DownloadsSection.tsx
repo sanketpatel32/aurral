@@ -65,7 +65,7 @@ function buildDownloadSources(
   );
 }
 
-function resolveDownloadsSubpage({
+export function resolveDownloadsSubpage({
   item,
   activeClient,
   availableClients,
@@ -76,7 +76,7 @@ function resolveDownloadsSubpage({
   activeClient: DownloadClientDefinition | undefined;
   availableClients: DownloadClientDefinition[];
   managedSlskdAvailable: boolean;
-  mappingIndex: number | null;
+  mappingIndex: number | null | undefined;
 }) {
   if (activeClient?.key === "slskd") {
     return <SlskdDetail key={activeClient.key} definition={activeClient} />;
@@ -94,7 +94,7 @@ function resolveDownloadsSubpage({
   }
   if (item === "prowlarr") return <ProwlarrDetail />;
   if (item === "quality") return <QualityProfileDetail />;
-  if (mappingIndex !== null) return <PathMappingDetail key={item} index={mappingIndex} />;
+  if (mappingIndex !== undefined) return <PathMappingDetail key={item} index={mappingIndex} />;
   return null;
 }
 
@@ -123,7 +123,7 @@ export function DownloadsSection() {
     activeClient,
     availableClients,
     managedSlskdAvailable: managedSlskd?.supported === true,
-    mappingIndex: mapping ? mapping.index : null,
+    mappingIndex: mapping?.index,
   });
   if (subpage) return subpage;
 
