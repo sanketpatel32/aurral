@@ -177,6 +177,12 @@ jobs:
             }
           '
 
+      - name: Verify CJK playlist-cover fonts
+        run: |
+          docker run --rm --network none --entrypoint node \
+            --volume "$PWD/scripts/verify-container-cover-fonts.mts:/app/backend/verify-container-cover-fonts.mts:ro" \
+            "$IMAGE" /app/backend/verify-container-cover-fonts.mts
+
       - name: Log into ghcr.io
         if: env.PREVIEW == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
